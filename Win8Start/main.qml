@@ -1335,6 +1335,8 @@ ApplicationWindow {
                             source: AppLauncher.resolveIcon(tile.icon)
                             sourceSize.width: 256
                             sourceSize.height: 256
+                            smooth: true
+                            mipmap: true
                             asynchronous: true
                             // transforms
                             transform: [
@@ -2203,6 +2205,8 @@ ApplicationWindow {
                                     width: 32
                                     height: 32
                                     fillMode: Image.PreserveAspectFit
+                                    smooth: true
+                                    mipmap: true
                                     
                                     transform: [
                                         Rotation {
