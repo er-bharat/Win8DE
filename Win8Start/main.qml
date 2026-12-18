@@ -21,6 +21,59 @@ ApplicationWindow {
         source: startWallpaper // choose from Win8Settings
         fillMode: Image.PreserveAspectCrop
     }
+
+//======================================SHARED=HELPERS===================================
+
+    // delayed re-scan of installed applications (started when the start screen appears)
+    Timer {
+        id: refreshTimer
+        interval: 500
+        repeat: false
+        onTriggered: AppLauncher.refreshApplications()
+    }
+
+    // slide the all apps screen in and give the grid the keyboard focus
+    function showApps() {
+        allapparea.y = 0
+        appGridView.forceActiveFocus()
+    }
+
+    // clear search + category filter
+    function resetAppFilters() {
+        if (categoryFilter.currentIndex !== 0) {
+            categoryFilter.currentIndex = 0
+            appModel.setCategoryFilter("")
+        }
+        searchField.clear()
+    }
+
+    // slide the all apps screen out, reset its filters and give focus back to the tiles
+    function hideApps() {
+        allapparea.y = allapparea.height
+        resetAppFilters()
+        container.forceActiveFocus()
+    }
+
+    // Redirects a printable key press into the search field.
+    // Returns true when the event was consumed.
+    function forwardToSearch(event) {
+        if (event.text.length === 0)
+            return false
+        const code = event.text.charCodeAt(0)
+        if (code < 32 || code === 127)
+            return false
+        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+            return false
+
+        // coming from the grid/tiles: start a fresh search
+        if (!searchField.activeFocus) {
+            searchField.clear()
+            searchField.forceActiveFocus()
+        }
+        searchField.insert(searchField.length, event.text)
+        event.accepted = true
+        return true
+    }
 //======================================HIDE/CLOSE=======================================
     
     // area at bottom to hide the start screen on click
@@ -65,7 +118,7 @@ ApplicationWindow {
             cancelBtn.forceActiveFocus()
         }
         onClosed: {
-            container.focus = true
+            container.forceActiveFocus()
         }
         
         
@@ -446,22 +499,7 @@ ApplicationWindow {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     
-                    Timer {
-                        id: refreshTimer
-                        interval: 500
-                        repeat: false
-                        running: false
-                        onTriggered: {
-                            AppLauncher.refreshApplications()
-                        }
-                    }
-                    // show allapparea focus the grid and once refresh the list.
-                    onClicked: {
-                        allapparea.y = 0
-                        appGridView.focus = true
-                        // refreshTimer.start()
-                        // searchField.focus = true
-                    }
+                    onClicked: mainwindow.showApps()
                 }
             }
         }
@@ -502,19 +540,6 @@ ApplicationWindow {
                 property int tileGap: 5
                 property int cols: Math.floor(width / halfGrid)
                 property int focusedIndex: -1
-                
-                Component.onCompleted: {
-                    Qt.callLater(() => {
-                        const tolerance = Math.max(2, container.halfGrid * 0.15)
-                        // ~15% of grid or minimum 2px
-                        
-                        for (let i = 0; i < tileRepeater.count; ++i) {
-                            const t = tileRepeater.itemAt(i)
-                            if (!t) continue
-                                container.snapIfSlightlyOff(t, tolerance)
-                        }
-                    })
-                }
                 
                 // Returns the next free position for a new tile (row-first, top-to-bottom, left-to-right)
                 function nextFreeTilePosition(tileW, tileH) {
@@ -659,6 +684,12 @@ ApplicationWindow {
                 
                 
                 Keys.onPressed: (event) => {
+                    // printable keys start a search (space still launches the focused tile)
+                    if (event.key !== Qt.Key_Space && mainwindow.forwardToSearch(event)) {
+                        allapparea.y = 0
+                        return
+                    }
+                    
                     if (tileRepeater.count === 0)
                         return
                         if (focusedIndex < 0)
@@ -735,25 +766,6 @@ ApplicationWindow {
                                 }
                                 let next = -1
                                 
-                                // Alphanumeric key handling: focus searchField
-                                let text = event.text
-                                if (text.length === 1 && /[a-zA-Z0-9]/.test(text)) {
-                                    
-                                    // If searchField wasn't focused, this is the first keypress
-                                    let firstKey = !searchField.activeFocus
-                                    
-                                    searchField.forceActiveFocus()
-                                    allapparea.y=0
-                                    if (firstKey) {
-                                        searchField.text = ""      // clear once
-                                    }
-                                    
-                                    searchField.text += text
-                                    searchField.cursorPosition = searchField.text.length
-                                    event.accepted = true
-                                    return
-                                }
-                                
                                 switch (event.key) {
                                     case Qt.Key_Left:
                                         next = findNext(-1, 0)
@@ -770,16 +782,13 @@ ApplicationWindow {
                                     case Qt.Key_A:
                                         // Check for Ctrl modifier
                                         if (event.modifiers & Qt.ControlModifier) {
-                                            allapparea.y = 0
-                                            appGridView.focus = true
-                                            // refreshTimer.start()
+                                            mainwindow.showApps()
                                             event.accepted = true
                                         }
                                         break
                                     case Qt.Key_PageDown:
-                                        allapparea.y = 0
-                                        appGridView.focus = true
-                                        // refreshTimer.start()
+                                        mainwindow.showApps()
+                                        event.accepted = true
                                         break
                                     case Qt.Key_Return:
                                     case Qt.Key_Enter:
@@ -808,11 +817,8 @@ ApplicationWindow {
                         let isTouchpad = wheel.pixelDelta.x !== 0 || wheel.pixelDelta.y !== 0
                         
                         // Touchpad vertical top opens allapparea
-                        if (isTouchpad && wheel.pixelDelta.y < 0) {
-                            allapparea.y = 0
-                            appGridView.focus = true
-                            // refreshTimer.start()
-                        }
+                        if (isTouchpad && wheel.pixelDelta.y < 0)
+                            mainwindow.showApps()
                         // Horizontal scrolling
                         let delta = 0
                         if (isTouchpad) {
@@ -1117,7 +1123,7 @@ ApplicationWindow {
                                 suppressBorder = true
                                 animationFinished = false
                                 windowAppeared = false
-                                focus = true
+                                tile.forceActiveFocus()
                                 dragArea.enabled = false
                                 container.interactive = false
                             }
@@ -1282,8 +1288,8 @@ ApplicationWindow {
                             // Reset flags
                             animationFinished = false
                             windowAppeared = false
-                            focus = false
-                            container.focus = true
+                            tile.focus = false
+                            container.forceActiveFocus()
                             dragArea.enabled = true
                             
                             container.interactive = true
@@ -1448,12 +1454,17 @@ ApplicationWindow {
                             }
                             
                             
+                            // set when the press ended a drag, so the release is not treated as a click
+                            property bool suppressClick: false
+                            
                             onPressAndHold: {
-                                contextMenu.open(0,0)
+                                if (!dragging)
+                                    contextMenu.open(0,0)
                             }
                             
                             
                             onPressed: function(mouse) {
+                                suppressClick = false
                                 if (mouse.button === Qt.LeftButton && !container.moving && !tile.launching) {
                                     dragTimer.start()
                                 }
@@ -1466,6 +1477,8 @@ ApplicationWindow {
                             }
                             
                             onReleased: {
+                                dragTimer.stop()
+                                suppressClick = dragging
                                 if (dragging) {
                                     dropanim.start()
                                     tile.x = snapGhost.x
@@ -1486,11 +1499,12 @@ ApplicationWindow {
                             
                             
                             onClicked: function(mouse) {
+                                if (suppressClick) {
+                                    suppressClick = false
+                                    return
+                                }
                                 if (mouse.button === Qt.LeftButton) {
-                                    
-                                    
                                     tile.launch()
-                                    
                                 } else if (mouse.button === Qt.RightButton) {
                                     contextMenu.open(0,0)
                                 }
@@ -1603,8 +1617,7 @@ ApplicationWindow {
                             running: false
                             onStarted: {
                                 container.clip = false
-                                allapparea.y=allapparea.height
-                                container.focus = true
+                                mainwindow.hideApps()
                             }
                             
                             
@@ -1664,7 +1677,6 @@ ApplicationWindow {
                             }
                             ScriptAction {
                                 script: {
-                                    // recalculateTilePosition()
                                     animationFinished = false
                                     refreshTimer.start()
                                     
@@ -1769,13 +1781,10 @@ ApplicationWindow {
                     appGridView.forceActiveFocus()
                 }
                 
-                onCurrentTextChanged: {
-                    if (currentText === "All")
-                        appModel.setCategoryFilter("")
-                        else
-                            appModel.setCategoryFilter(currentText)
-                            appGridView.currentIndex = 0
-                            appGridView.focus = true
+                onActivated: (index) => {
+                    appModel.setCategoryFilter(index === 0 ? "" : currentText)
+                    appGridView.currentIndex = 0
+                    appGridView.forceActiveFocus()
                 }
             }
             //Searchfield searches for apps.
@@ -1813,9 +1822,13 @@ ApplicationWindow {
                         placeholderTextColor: "#888888"
                         font.pointSize: 16
                         onTextChanged: {
+                            // a search always runs over all categories
+                            if (categoryFilter.currentIndex !== 0) {
+                                categoryFilter.currentIndex = 0
+                                appModel.setCategoryFilter("")
+                            }
                             appModel.search(text)
-                            appGridView.currentIndex = 0   // ⭐ reset selection
-                            categoryFilter.currentIndex = 0
+                            appGridView.currentIndex = 0
                         }
                         
                         Keys.onTabPressed: {
@@ -1826,30 +1839,22 @@ ApplicationWindow {
                                 case Qt.Key_Down:
                                     if (appGridView.count > 0) {
                                         appGridView.forceActiveFocus()
-                                        appGridView.currentIndex = 1
+                                        appGridView.currentIndex = Math.min(1, appGridView.count - 1)
                                         event.accepted = true
                                     }
                                     break
                                 case Qt.Key_Return:
                                 case Qt.Key_Enter:
                                     if (appGridView.count > 0) {
-                                        // Launch the first app (currentIndex = 0)
+                                        // launch the best match
                                         appGridView.currentIndex = 0
-                                        appGridView.launchingIndex = 0
-                                        var firstItem = appGridView.currentItem
-                                        if (firstItem) {
-                                            firstItem.launch()   // assuming your delegate has a launch() function
-                                        }
+                                        appGridView.launchCurrent()
                                         event.accepted = true
                                     }
                                     break
                                 case Qt.Key_A:
-                                    // Check for Ctrl modifier
                                     if (event.modifiers & Qt.ControlModifier) {
-                                        allapparea.y=allapparea.height
-                                        searchField.focus = false
-                                        appGridView.focus = false
-                                        container.focus = true
+                                        mainwindow.hideApps()
                                         event.accepted = true
                                     }
                                     break
@@ -1896,16 +1901,7 @@ ApplicationWindow {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     
-                    onClicked: {
-                        onClicked: {
-                            allapparea.y=allapparea.height
-                            searchField.focus = false
-                            appGridView.focus = false
-                            container.focus = true
-                            searchField.text = ""
-                            categoryFilter.currentIndex = 0
-                        }
-                    }
+                    onClicked: mainwindow.hideApps()
                 }
                 
             }
@@ -1970,12 +1966,8 @@ ApplicationWindow {
                         let isTouchpad = wheel.pixelDelta.x !== 0 || wheel.pixelDelta.y !== 0
                         
                         // Touchpad vertical DOWN → go to bottom
-                        if (isTouchpad && wheel.pixelDelta.y > 0) {
-                            allapparea.y = allapparea.height
-                            container.focus = true
-                            searchField.text = ""
-                            categoryFilter.currentIndex = 0
-                        }
+                        if (isTouchpad && wheel.pixelDelta.y > 0)
+                            mainwindow.hideApps()
                         
                         // Horizontal scrolling
                         let delta = 0
@@ -2004,30 +1996,13 @@ ApplicationWindow {
                         let rows = Math.floor(height / cellHeight)
                         if (rows < 1) rows = 1
                             
-                            // Alphanumeric key handling: focus searchField
-                            let text = event.text
-                            if (text.length === 1 && /[a-zA-Z0-9]/.test(text)) {
-                                
-                                // If searchField wasn't focused, this is the first keypress
-                                let firstKey = !searchField.activeFocus
-                                
-                                searchField.forceActiveFocus()
-                                
-                                if (firstKey) {
-                                    searchField.text = ""      // clear once
-                                }
-                                
-                                searchField.text += text
-                                searchField.cursorPosition = searchField.text.length
-                                event.accepted = true
+                            // printable keys go to the search field
+                            if (mainwindow.forwardToSearch(event))
                                 return
-                            }
                             
                             switch (event.key) {
                                 case Qt.Key_Backspace:
-                                    // Empty search field
-                                    searchField.text = ""
-                                    searchField.cursorPosition = 0
+                                    searchField.clear()
                                     event.accepted = true
                                     break
                                     
@@ -2068,20 +2043,14 @@ ApplicationWindow {
                                     event.accepted = true
                                     break
                                 case Qt.Key_A:
-                                    // Check for Ctrl modifier
                                     if (event.modifiers & Qt.ControlModifier) {
-                                        allapparea.y=allapparea.height
-                                        searchField.focus = false
-                                        appGridView.focus = false
-                                        container.focus = true
+                                        mainwindow.hideApps()
                                         event.accepted = true
                                     }
                                     break
                                 case Qt.Key_PageUp:
-                                    allapparea.y=allapparea.height
-                                    searchField.focus = false
-                                    appGridView.focus = false
-                                    container.focus = true
+                                    mainwindow.hideApps()
+                                    event.accepted = true
                                     break
                                     
                                 case Qt.Key_Menu:
@@ -2258,7 +2227,7 @@ ApplicationWindow {
                                 onTriggered: {
                                     apptilecol.launching = true
                                     appGridView.launchingIndex = apptilecol.index
-                                    AppLauncher.launchApp(apptilecol.command, terminal)
+                                    AppLauncher.launchApp(apptilecol.command, apptilecol.terminal)
                                     apptext.opacity = 0
                                     launchAnimAllapp.start()
                                 }
@@ -2302,8 +2271,8 @@ ApplicationWindow {
                                     
                                     onTriggered: {
                                         apptilecol.launching = true
-                                        appGridView.launchingIndex = index
-                                        AppLauncher.launchApp(command, terminal)
+                                        appGridView.launchingIndex = apptilecol.index
+                                        AppLauncher.launchApp(command, apptilecol.terminal)
                                         apptext.opacity = 0
                                         launchAnimAllapp.start()
                                     }
@@ -2342,14 +2311,7 @@ ApplicationWindow {
                                 }
                             }
                             
-                            onPressAndHold: {
-                                // simulate right-click via same code path
-                                AppLauncher.loadDesktopActions(
-                                    apptilecol.desktopFilePath,
-                                    actionModel
-                                )
-                                actionMenu.popup(0,apptilecol.height)
-                            }
+                            onPressAndHold: apptilecol.openActionMenu()
                             
                             onPositionChanged: (mouse) => {
                                 if (!(mouse.buttons & Qt.LeftButton))
@@ -2396,13 +2358,8 @@ ApplicationWindow {
                                         launchAnimAllapp.start()
                                     }
                                     
-                                    if (mouse.button === Qt.RightButton) {
-                                        AppLauncher.loadDesktopActions(
-                                            apptilecol.desktopFilePath,
-                                            actionModel
-                                        )
-                                        actionMenu.popup(0,apptilecol.height)
-                                    }
+                                    if (mouse.button === Qt.RightButton)
+                                        apptilecol.openActionMenu()
                             }
                         }
                         
@@ -2435,9 +2392,7 @@ ApplicationWindow {
                         
                             windowAppearedallApp = false
                             animationFinishedallApp = false
-                            searchField.focus = false
-                            appGridView.focus= true
-                            focus = true
+                            apptilecol.forceActiveFocus()
                             appdragarea.enabled = false
                             appGridView.interactive = false
                         }
@@ -2593,9 +2548,8 @@ ApplicationWindow {
                         apptext.opacity = 1
                         
                         // close all app section
-                        allapparea.y=allapparea.height
-                        container.focus = true
-                        focus = false
+                        apptilecol.focus = false
+                        mainwindow.hideApps()
                         
                         appdragarea.enabled = true
                         appGridView.interactive = true
