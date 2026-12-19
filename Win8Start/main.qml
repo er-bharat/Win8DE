@@ -54,6 +54,91 @@ ApplicationWindow {
         container.forceActiveFocus()
     }
 
+    // ---- mouse wheel / touchpad scrolling shared by the tiles and the app grid ----
+    property real touchpadSpeed: 10         // touchpad pixels -> content pixels (raise to scroll faster)
+    property real swipeThreshold: 60        // vertical touchpad travel needed to open/close the apps screen
+    property real swipeAccum: 0
+    property bool swipeLatched: false       // one swipe = one action, until the touchpad goes idle
+    property bool wheelBusy: false
+    property bool lastWasTouchpad: false    // stays set while a touchpad gesture is still streaming
+    property real wheelTarget: 0
+    property Item wheelFlick: null
+    
+    Timer {
+        id: wheelIdle
+        interval: 200
+        onTriggered: {
+            mainwindow.swipeAccum = 0
+            mainwindow.swipeLatched = false
+            mainwindow.wheelBusy = false
+            mainwindow.lastWasTouchpad = false
+        }
+    }
+    
+    // flick:      the Flickable/GridView to scroll horizontally
+    // notchStep:  pixels to scroll per mouse wheel notch
+    // swipeDir:   vertical touchpad direction that triggers the apps screen
+    //             (-1 = swipe up opens it, +1 = swipe down closes it)
+    function handleWheel(wheel, flick, notchStep, swipeDir) {
+        const px = wheel.pixelDelta.x
+        const py = wheel.pixelDelta.y
+        const ax = wheel.angleDelta.x
+        const ay = wheel.angleDelta.y
+        // A mouse wheel reports whole notches (multiples of 120). Some compositors also
+        // fill pixelDelta for it, so pixelDelta alone cannot tell the devices apart.
+        const wholeNotches = (ax !== 0 || ay !== 0) && ax % 120 === 0 && ay % 120 === 0
+        const touchpad = (px !== 0 || py !== 0) && (!wholeNotches || lastWasTouchpad)
+        lastWasTouchpad = touchpad
+        const maxX = Math.max(0, flick.contentWidth - flick.width)
+        wheelIdle.restart()
+        
+        if (touchpad) {
+            wheelBusy = false
+            
+            // mostly vertical: apps screen swipe
+            if (Math.abs(py) > Math.abs(px)) {
+                if (!swipeLatched) {
+                    swipeAccum = (py * swipeDir < 0) ? 0 : swipeAccum + py
+                    if (swipeAccum * swipeDir >= swipeThreshold) {
+                        swipeLatched = true
+                        swipeAccum = 0
+                        if (swipeDir < 0)
+                            showApps()
+                        else
+                            hideApps()
+                    }
+                }
+                wheel.accepted = true
+                return
+            }
+            
+            // horizontal: follow the fingers directly (no animation lag)
+            swipeAccum = 0
+            if (px === 0)
+                return
+            const x = Math.max(0, Math.min(flick.contentX - px * touchpadSpeed, maxX))
+            flick.smoothScroll = false
+            flick.contentX = x
+            flick.smoothScroll = true
+            wheel.accepted = true
+            return
+        }
+        
+        // classic mouse wheel: use the dominant axis, so a vertical wheel scrolls
+        // sideways and a tilt wheel / horizontal wheel works as well
+        const a = Math.abs(ax) > Math.abs(ay) ? ax : ay
+        if (a === 0)
+            return
+        
+        // build on the pending target so fast wheel spins are not lost mid-animation
+        const base = (wheelBusy && wheelFlick === flick) ? wheelTarget : flick.contentX
+        wheelTarget = Math.max(0, Math.min(base - (a / 120) * notchStep, maxX))
+        wheelFlick = flick
+        wheelBusy = true
+        flick.contentX = wheelTarget
+        wheel.accepted = true
+    }
+    
     // Redirects a printable key press into the search field.
     // Returns true when the event was consumed.
     function forwardToSearch(event) {
@@ -525,7 +610,10 @@ ApplicationWindow {
                 contentHeight: parent.height
                 clip: !anyTileLaunching
                 
+                // lets touchpad scrolling bypass the contentX animation
+                property bool smoothScroll: true
                 Behavior on contentX {
+                    enabled: container.smoothScroll
                     NumberAnimation {
                         duration: 100
                         easing.type: Easing.Linear
@@ -814,29 +902,7 @@ ApplicationWindow {
                     propagateComposedEvents: true
                     
                     onWheel: function(wheel) {
-                        let isTouchpad = wheel.pixelDelta.x !== 0 || wheel.pixelDelta.y !== 0
-                        
-                        // Touchpad vertical top opens allapparea
-                        if (isTouchpad && wheel.pixelDelta.y < 0)
-                            mainwindow.showApps()
-                        // Horizontal scrolling
-                        let delta = 0
-                        if (isTouchpad) {
-                            // Touchpad: horizontal ONLY
-                            delta = -wheel.pixelDelta.x * 10
-                        } else {
-                            // Mouse wheel: original behavior
-                            delta = -(wheel.angleDelta.y + wheel.angleDelta.x)
-                        }
-                        
-                        if (delta !== 0) {
-                            let newX = container.contentX + delta
-                            newX = Math.max(0,
-                                            Math.min(newX,
-                                                     container.contentWidth - container.width))
-                            container.contentX = newX
-                            wheel.accepted = true
-                        }
+                        mainwindow.handleWheel(wheel, container, container.halfGrid * 2, -1)
                     }
                 }
                 //Recieves desktop files to place on new tiles.
@@ -1932,7 +1998,10 @@ ApplicationWindow {
                 flickableDirection: Flickable.HorizontalFlick
                 currentIndex: 0
                 
+                // lets touchpad scrolling bypass the contentX animation
+                property bool smoothScroll: true
                 Behavior on contentX {
+                    enabled: appGridView.smoothScroll
                     NumberAnimation {
                         duration: 100
                         easing.type: Easing.Linear
@@ -1963,30 +2032,7 @@ ApplicationWindow {
                     propagateComposedEvents: true
                     
                     onWheel: function(wheel) {
-                        let isTouchpad = wheel.pixelDelta.x !== 0 || wheel.pixelDelta.y !== 0
-                        
-                        // Touchpad vertical DOWN → go to bottom
-                        if (isTouchpad && wheel.pixelDelta.y > 0)
-                            mainwindow.hideApps()
-                        
-                        // Horizontal scrolling
-                        let delta = 0
-                        if (isTouchpad) {
-                            // Touchpad: horizontal ONLY
-                            delta = -wheel.pixelDelta.x *10
-                        } else {
-                            // Mouse wheel: original behavior
-                            delta = -(wheel.angleDelta.y + wheel.angleDelta.x)
-                        }
-                        
-                        if (delta !== 0) {
-                            let newX = appGridView.contentX + delta
-                            newX = Math.max(0,
-                                            Math.min(newX,
-                                                     appGridView.contentWidth - appGridView.width))
-                            appGridView.contentX = newX
-                            wheel.accepted = true
-                        }
+                        mainwindow.handleWheel(wheel, appGridView, appGridView.cellWidth / 2, 1)
                     }
                 }
                 
